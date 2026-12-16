@@ -1,0 +1,58 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "QuinnStruct"
+version = "1.0.0"
+description = "Classic data structures in plain, typed Python: linked list, stack, queue, hash table, trees and graph."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Marvin Colgin" }]
+requires-python = ">=3.11"
+dependencies = []
+keywords = ["data structures", "linked list", "hash table", "binary search tree", "graph", "teaching"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Education",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+    "Typing :: Typed",
+]
+
+[project.urls]
+Source = "https://github.com/marvincolgin/quinnstruct"
+Changelog = "https://github.com/marvincolgin/quinnstruct/blob/main/CHANGELOG.md"
+
+[dependency-groups]
+dev = ["pytest>=8", "hypothesis>=6", "mypy>=1.13", "ruff>=0.8"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src", "tests", "CHANGELOG.md"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["-ra", "--strict-markers"]
+filterwarnings = ["error"]
+
+[tool.mypy]
+strict = true
+files = ["src"]
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "N", "SIM", "RUF"]
+
+[tool.ruff.lint.per-file-ignores]
+# The 0.x camelCase names stay as deprecated aliases.
+"src/quinnstruct/*.py" = ["N802", "N815"]

@@ -1,0 +1,68 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv run --python 3.13 ruff check
+      - run: uv run --python 3.13 ruff format --check
+      - run: uv run --python 3.13 mypy
+
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        python: ["3.11", "3.12", "3.13", "3.14", "3.15"]
+        include:
+          - { os: windows-latest, python: "3.13" }
+          - { os: macos-latest, python: "3.13" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv run --python ${{ matrix.python }} pytest
+
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv build
+      - name: Install the wheel in a clean environment and import it
+        run: |
+          uv venv --python 3.13 /tmp/clean
+          uv pip install --python /tmp/clean dist/*.whl
+          /tmp/clean/bin/python -c "import quinnstruct as q; print(q.__version__); assert q.BinarySearchTree([5, 3, 8, 1]).contains(1)"
+
+  regressions-fail-on-0-3:
+    # Proves tests/test_regressions_0_3.py tests real 0.3 bugs: every test in
+    # it must fail against the 2019 release from PyPI.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Run the regression tests against QuinnStruct 0.3
+        run: |
+          mkdir /tmp/old && cp tests/test_regressions_0_3.py /tmp/old/
+          cd /tmp/old
+          uv venv --python 3.11 .venv
+          uv pip install --python .venv "QuinnStruct==0.3" pytest
+          .venv/bin/python -m pytest -q -p no:cacheprovider --junitxml=r.xml test_regressions_0_3.py || true
+          .venv/bin/python - <<'PY'
+          import xml.etree.ElementTree as ET
+          suite = ET.parse("r.xml").getroot().find("testsuite")
+          tests, bad = int(suite.get("tests")), int(suite.get("failures")) + int(suite.get("errors"))
+          print(f"{bad} of {tests} regression tests fail on 0.3")
+          assert tests >= 10 and bad == tests, "a regression test passes on 0.3"
+          PY
