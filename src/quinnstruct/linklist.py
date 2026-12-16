@@ -1,279 +1,229 @@
+"""A singly linked list."""
+
+from __future__ import annotations
+
 import json
+from collections.abc import Callable, Iterable, Iterator
+from typing import Any, Generic, TypeVar
+
+from ._compat import NotFoundError, deprecated_alias, warn_deprecated
+
+T = TypeVar("T")
+
+#: ``comparison_func(node_value, target)`` returns True when they match.
+Comparison = Callable[[Any, Any], bool]
 
 
-# **********************************
-class LinkNode():
+class LinkNode(Generic[T]):
+    """One node of a :class:`LinkList`."""
 
-    value = ''
-    next = None
-    prev = None
+    __slots__ = ("next", "value")
 
-    def __init__(self, value, next=None, prev=None):
-        # constructor
+    def __init__(self, value: T, next: LinkNode[T] | None = None) -> None:
         self.value = value
         self.next = next
-        self.prev = prev
+
+    def __repr__(self) -> str:
+        return f"LinkNode({self.value!r})"
 
 
-# **********************************
-class LinkList():
+class LinkList(Generic[T]):
+    """A singly linked list.
 
-    head = None
+    ``insert`` adds at the head in O(1); ``append`` adds at the tail in O(n).
+    Pass ``comparison_func`` to control how ``get``, ``includes``, ``remove``
+    and the ``insert_before``/``insert_after`` targets match values.
+    """
 
-    # Function used to compare values (set via constructor)
-    comparison_func = None
-
-    def __init__(self, comparison_func=None):
-        # constructor
-        self.head = None
+    def __init__(
+        self,
+        values: Iterable[T] = (),
+        comparison_func: Comparison | None = None,
+    ) -> None:
+        # 0.x took comparison_func as the only positional argument.
+        if callable(values) and comparison_func is None:
+            comparison_func, values = values, ()
+        self.head: LinkNode[T] | None = None
         self.comparison_func = comparison_func
+        for value in values:
+            self.append(value)
 
+    # -- Python protocols -------------------------------------------------
 
-    def toJSON(self):
-        # dump object to JSON and return as String
-        buf = json.dumps(self, default=lambda o: o.__dict__, indent=0, separators=(',', ': '))
-        buf = buf.replace('\n', ' ').replace('\r', '')
-        return buf
+    def __iter__(self) -> Iterator[T]:
+        node = self.head
+        while node is not None:
+            yield node.value
+            node = node.next
 
-    def toStr(self):
-        # dump list as simple text-list
-        # @TODO This is broken, ever since I made LinkNode hold variant, but TEST use string
+    def __len__(self) -> int:
+        return sum(1 for _ in self)
 
-        # c,cnt are limiters to make sure we don't go run away
-        # yes, we need cnt=self.count() and not -1, as we walk off list
-        c, cnt = 0, self.count()
-        buf = ''
-        ptr = self.head
-        while ptr is not None:
-            buf = buf + ptr.value + ','
-            ptr = ptr.next
-            c += 1
-            if (c > cnt):
-                raise AssertionError(f'WAIT!!! Forever Loop!\nRecursive LinkList/Node\nbuf:[{buf}]')
+    def __contains__(self, value: object) -> bool:
+        return self.includes(value)
 
-        if buf.endswith(','):
-            buf = buf[:-1]
-        return buf
+    def __repr__(self) -> str:
+        return f"LinkList({list(self)!r})"
 
-    def insert(self, value):
-        # insert value at the head of the list
-        node = LinkNode(value, self.head)
-        node.next = self.head
-        self.head = node
+    # -- matching ---------------------------------------------------------
 
-    def get(self, value):  # -> Any:
-        # traverse list and determine if a value exist
+    def _matches(self, node_value: Any, target: Any) -> bool:
+        if self.comparison_func is not None:
+            return bool(self.comparison_func(node_value, target))
+        return bool(node_value == target)
 
-        cur = self.head
-        while cur is not None:
-            if self.comparison_func is not None:
-                if self.comparison_func(cur.value, value):
-                    return cur.value
-            else:
-                if cur.value == value:
-                    return cur.value
-            cur = cur.next
+    def _find(self, target: Any) -> tuple[LinkNode[T] | None, LinkNode[T] | None]:
+        """Return ``(previous, node)`` for the first match, or ``(last, None)``."""
+        prev, node = None, self.head
+        while node is not None:
+            if self._matches(node.value, target):
+                return prev, node
+            prev, node = node, node.next
+        return prev, None
 
-        raise Exception('Not found.')
+    # -- reading ----------------------------------------------------------
 
-    def includes(self, value):
-        # traverse list and determine if a value exists
-        # return bool
-        ret = False
-        cur = self.head
-        while cur is not None:
+    def count(self) -> int:
+        """Return the number of nodes. Same as ``len(list)``."""
+        return len(self)
 
-            if self.comparison_func is not None:
-                if self.comparison_func(cur.value, value):
-                    ret = True
-                    break
-            else:
-                if cur.value == value:
-                    ret = True
-                    break
+    def get(self, value: Any) -> T:
+        """Return the first stored value that matches, or raise NotFoundError."""
+        _, node = self._find(value)
+        if node is None:
+            raise NotFoundError(f"{value!r} not found")
+        return node.value
 
-            cur = cur.next
-        return ret
+    def includes(self, value: Any) -> bool:
+        """Return True if any node matches ``value``."""
+        return self._find(value)[1] is not None
 
-    def count(self):
-        # count the number of nodes and return count
-        cnt = 0
-        cur = self.head
-        while cur is not None:
-            cnt += 1
-            cur = cur.next
-        return cnt
+    def peek_head(self) -> T:
+        """Return the head value without removing it; IndexError if empty."""
+        if self.head is None:
+            raise IndexError("peek at an empty list")
+        return self.head.value
 
-    def append(self, value) -> bool:
-        # adds a new node with the given value to the end of the list
-        # BigO == O(n)
+    def kth_from_end(self, k: int) -> T:
+        """Return the value k places from the end: ``k=0`` is the last node."""
+        if k < 0:
+            raise IndexError(f"k must be zero or more, got {k}")
+        lead = self.head
+        for _ in range(k):
+            if lead is None:
+                break
+            lead = lead.next
+        if lead is None:
+            raise IndexError(f"k={k} is past the start of a list of {len(self)}")
+        trail = self.head
+        assert trail is not None
+        while lead.next is not None:
+            lead, trail = lead.next, trail.next
+            assert trail is not None
+        return trail.value
 
-        # walk to end of list
-        prev, cur = None, self.head
-        while cur is not None:
-            prev = cur
-            cur = cur.next
+    def traverse(self, action_func: Callable[[T], object]) -> None:
+        """Call ``action_func`` with each value, head to tail."""
+        for value in self:
+            action_func(value)
 
-        # create the node and add it to the end
-        node = LinkNode(value, None)
-        if (prev == None):
+    def to_str(self, sep: str = ",") -> str:
+        """Return the values joined by ``sep``. Works for any value type."""
+        return sep.join(str(value) for value in self)
+
+    def to_json(self) -> str:
+        """Return the values as a JSON array."""
+        return json.dumps(list(self))
+
+    # -- changing ---------------------------------------------------------
+
+    def insert(self, value: T) -> None:
+        """Add ``value`` at the head. O(1)."""
+        self.head = LinkNode(value, self.head)
+
+    def append(self, value: T) -> None:
+        """Add ``value`` at the tail. O(n)."""
+        node = LinkNode(value)
+        if self.head is None:
             self.head = node
-        else:
-            prev.next = node
+            return
+        tail = self.head
+        while tail.next is not None:
+            tail = tail.next
+        tail.next = node
 
+    def pop_head(self) -> T:
+        """Remove and return the head value; IndexError if empty. O(1)."""
+        if self.head is None:
+            raise IndexError("pop from an empty list")
+        node = self.head
+        self.head = node.next
+        return node.value
+
+    def remove(self, value: Any) -> bool:
+        """Remove the first node that matches; return whether one was found."""
+        prev, node = self._find(value)
+        if node is None:
+            return False
+        if prev is None:
+            self.head = node.next
+        else:
+            prev.next = node.next
         return True
 
-    def peekHead(self) -> [bool, str]:
-        retStr = ''
-        retBool = False
-        if self.head is not None:
-            retStr = self.head.value
-            retBool = True
-        return [retBool, retStr]
+    def insert_before(self, target: Any, value: T) -> bool:
+        """Insert ``value`` before the first node matching ``target``."""
+        prev, node = self._find(target)
+        if node is None:
+            return False
+        new = LinkNode(value, node)
+        if prev is None:
+            self.head = new
+        else:
+            prev.next = new
+        return True
 
+    def insert_after(self, target: Any, value: T) -> bool:
+        """Insert ``value`` after the first node matching ``target``."""
+        _, node = self._find(target)
+        if node is None:
+            return False
+        node.next = LinkNode(value, node.next)
+        return True
 
-    def remove(self, value) -> bool:
-        # removes a node from a list, given a specific value
-        # BigO == O(n*2) ... I could eliminate self.includes(), but I think it's more readable
-        # NOTE: only the first one found will be removed
+    def merge(self, other: LinkList[T]) -> LinkList[T]:
+        """Interleave ``other``'s nodes into this list and return this list.
 
-        ret = False
-        if self.includes(value):
-            prev, cur = None, self.head
-            while cur is not None:
+        ``other`` is left empty, because its nodes now belong to this list.
+        """
+        a, b = self.head, other.head
+        if a is None:
+            self.head = b
+        while a is not None and b is not None:
+            a_next, b_next = a.next, b.next
+            a.next = b
+            b.next = a_next if a_next is not None else b_next
+            a, b = a_next, b_next
+        other.head = None
+        return self
 
-                found = False
-                if self.comparison_func is not None:
-                    if self.comparison_func(cur.value, value):
-                        found = True
-                elif cur.value == value:
-                    found = True
+    # -- 0.x names --------------------------------------------------------
 
-                if found:
-                    if prev is None:
-                        self.head = cur.next
-                    else:
-                        prev.next = cur.next
-                    ret = True
-                    break
+    toStr = deprecated_alias("to_str", "toStr")
+    toJSON = deprecated_alias("to_json", "toJSON")
+    insertBefore = deprecated_alias("insert_before", "insertBefore")
+    insertAfter = deprecated_alias("insert_after", "insertAfter")
+    kthFromEnd = deprecated_alias("kth_from_end", "kthFromEnd")
 
-                prev = cur
-                cur = cur.next
+    def mergeList(self, list_a: LinkList[T], list_b: LinkList[T]) -> LinkList[T]:
+        """Deprecated since 1.0: use ``list_a.merge(list_b)``."""
+        warn_deprecated("LinkList.mergeList(a, b)", "a.merge(b)")
+        return list_a.merge(list_b)
 
-        return ret
+    def peekHead(self) -> list[Any]:
+        """Deprecated since 1.0: use :meth:`peek_head`.
 
-    def insertBefore(self, targetVal: int, newVal: str, afterInstead=False):
-        # add a new node with the given newValue immediately BEFORE the node containg targetVal
-        # note: this bevahoir can be modified by the bool afterInstead
-        # BigO == O(n)
-
-        # walk the list to find it or the end
-        found = False
-        prev, cur = None, self.head
-        while cur is not None:
-            if cur.value == targetVal:
-                found = True
-                break
-            prev = cur
-            cur = cur.next
-
-        # if found, put it in the chain, as a link right before the node containing value
-        if found:
-            node = LinkNode(newVal)
-            if afterInstead:
-                node.next = cur.next
-                cur.next = node
-            else:
-                node.next = cur
-                if prev is None:  # edge-case, if the targetVal is first node
-                    self.head = node
-                else:
-                    prev.next = node
-
-        return found
-
-    def insertAfter(self, targetVal: int, newVal: str):
-        # add a new node with the given newValue immediately AFTER the node containg targetVal
-        # BigO == O(n)
-        return self.insertBefore(targetVal, newVal, True)
-
-    def traverse(self, action_func):
-        # traverse the linklist and call the action_func with the value
-        cur = self.head
-        while cur:
-            action_func(cur.value)
-            cur = cur.next
-
-    def kthFromEnd(self, k):
-        # finds the Kth element from the end of the list and returns value for node
-        # BigO == O(n)
-
-        # Only positive integers
-        if k < 0:
-            raise AssertionError(f'WAIT!!! You must pass a positive integer, k:[{k}]')
-
-        ptrA = self.head
-        ptrB = self.head
-
-        # Walk ptrA out to "K" elements
-        tooSmall = False
-        c = 0
-        while c < k-1:
-            if ptrA.next is None:
-                tooSmall = True
-                break
-            ptrA = ptrA.next
-            c += 1
-        if tooSmall:
-            raise AssertionError(f'WAIT!!! There are not enough elements in the link list for k:[{k}].')
-
-        # Walk ptrA and ptrB out to the end of the list
-        # ptrB will point to our requested node
-        # note: for short lengths where the value is found before k elements, we are going to skip walking
-        # ptrB until the difference between it and ptrA is "k"
-        while ptrA.next is not None:
-            ptrA = ptrA.next
-            if c >= k:
-                ptrB = ptrB.next
-            c += 1
-
-        return ptrB.value
-
-
-    def mergeList(self, listA, listB):
-        # Merge two lists
-        # BigO == O(n)
-
-        ptrA = listA.head
-        ptrB = listB.head
-
-        while ptrA is not None or ptrB is not None:
-            if ptrA is not None:
-                prev = ptrA
-                ptrA = ptrA.next
-                prev.next = ptrB
-            if ptrB is not None:
-                prev = ptrB
-                ptrB = ptrB.next
-                prev.next = ptrA
-
-        return listA
-
-
-if __name__ == "__main__":
-
-    listA = LinkList()
-    listA.append('apple')
-    listA.append('bannana')
-    listA.append('orange')
-
-    listB = LinkList()
-    listB.append('cheerios')
-    listB.append('frosted flakes')
-    listB.append('wheaties')
-
-    expected = 'apple,cheerios,bannan,frosted flakes,orange,wheaties'
-    listA.mergeList(listA, listB)
-    actual = listA.toStr()
-
-    print(f'actual:[{actual}]')
+        Keeps the 0.x return value, ``[found, value]``, with ``''`` when empty.
+        """
+        warn_deprecated("LinkList.peekHead()", "peek_head()")
+        return [True, self.head.value] if self.head is not None else [False, ""]

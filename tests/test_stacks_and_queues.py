@@ -1,164 +1,102 @@
 import pytest
-import sys
-from ..stack import Stack
-from ..queue import Queue
+
+from quinnstruct import Queue, Stack
 
 
-def helper_stack_addlots():
-    stack = Stack()
-    stack.push('pao de queijo')
-    stack.push('pappa sandwidh')
-    stack.push('banana')
-    return stack
+@pytest.fixture
+def stack() -> Stack[str]:
+    return Stack(["pao de queijo", "pappa sandwich", "banana"])
 
 
-def test_stack_cancreate():
-    # STACK: instantiate an empty stack
-    stack = Stack()
-    expected = True
-    actual = isinstance(stack, Stack)
-    assert expected == actual
-
-
-def test_stack_classexists():
-    assert Stack()
+@pytest.fixture
+def queue() -> Queue[str]:
+    return Queue(
+        ["pao de queijo", "pappa sandwich", "banana", "crackers", "strawberries", "chocolate chips"]
+    )
 
 
 def test_stack_push():
-    # STACK: push onto a stack
-    stack = Stack()
-    stack.push('pao de queijo')
-    actualBool, actualStr = stack.peek()
-    expectedBool, expectedStr = True, 'pao de queijo'
-    assert actualBool == expectedBool
-    assert actualStr == expectedStr
+    s = Stack()
+    s.push("pao de queijo")
+    assert s.peek() == "pao de queijo"
 
 
-def test_stack_push_lots():
-    # STACK: push multiple values onto a stack
-    stack = helper_stack_addlots()
-    expected = 3
-    actual = stack.count()
-    assert expected == actual
+def test_stack_push_lots(stack):
+    assert stack.count() == 3
+    assert len(stack) == 3
 
 
-def test_stack_pop():
-    # STACK: pop off the stack
-    stack = helper_stack_addlots()
-    expected = 'banana'
-    actual = stack.pop()
-    assert expected == actual
+def test_stack_pop(stack):
+    assert stack.pop() == "banana"
     assert stack.count() == 2
 
 
-def test_stack_empty_after_pops():
-    # STACK: empty a stack after multiple pops
-    stack = helper_stack_addlots()
-    for x in range(stack.count()-1):
+def test_stack_empty_after_pops(stack):
+    while stack:
         stack.pop()
-    expected = 1
-    actual = stack.count()
-    assert expected == actual
-
-    stack.pop()
-    actual = stack.count()
-    expected = 0
-    assert expected == actual
+    assert stack.count() == 0
 
 
-def test_stack_peek():
-    # STACK: peek the next item on the stack
-    stack = helper_stack_addlots()
-    expectedBool = True
-    expectedStr = 'banana'
-    actualBool, actualStr = stack.peek()
-    assert actualBool == expectedBool
-    assert actualStr == expectedStr
+def test_stack_peek(stack):
+    assert stack.peek() == "banana"
+    assert stack.count() == 3
 
 
-def test_queue_classexists():
-    assert Queue
+def test_stack_empty_raises():
+    with pytest.raises(IndexError):
+        Stack().pop()
+    with pytest.raises(IndexError):
+        Stack().peek()
 
 
-def test_queue_cancreate():
-    q = Queue()
-    expected = True
-    actual = isinstance(q, Queue)
-    assert expected == actual
-
-
-def helper_queue_enqueue_lots():
-    q = Queue()
-    q.enqueue('pao de queijo')
-    q.enqueue('pappa sandwidh')
-    q.enqueue('banana')
-    q.enqueue('crackers')
-    q.enqueue('strawberries')
-    q.enqueue('chocolate chips')
-    return q
+def test_stack_iterates_top_down(stack):
+    assert list(stack) == ["banana", "pappa sandwich", "pao de queijo"]
 
 
 def test_queue_enqueue():
-    # enqueue into a queue
     q = Queue()
-    q.enqueue('pao de queijo')
+    q.enqueue("pao de queijo")
     assert q.count() == 1
 
 
-def test_queue_enqueue_lots():
-    # enqueue multiple values into a queue
-    q = helper_queue_enqueue_lots()
-    assert q.count() == 6
+def test_queue_enqueue_lots(queue):
+    assert queue.count() == 6
 
 
-def test_queue_dequeue_success():
-    # dequeue out of a queue the expected value
-    q = helper_queue_enqueue_lots()
-    expected = True
-    actual = q.dequeue("banana")
-    assert expected == actual
-
-    expected = 5
-    actual = q.count()
-    assert expected == actual
+def test_queue_dequeue_is_fifo(queue):
+    assert queue.dequeue() == "pao de queijo"
+    assert queue.dequeue() == "pappa sandwich"
+    assert queue.count() == 4
 
 
-def test_queue_dequeue_error():
-    # dequeue out of a queue the expected value
-    q = helper_queue_enqueue_lots()
-    expected = False
-    actual = q.dequeue("somethingyouwontfind")
-    assert expected == actual
-
-    expected = 6
-    actual = q.count()
-    assert expected == actual
+def test_queue_remove(queue):
+    assert queue.remove("banana")
+    assert queue.count() == 5
+    assert not queue.remove("something you won't find")
+    assert queue.count() == 5
 
 
-def test_queue_peek():
-    # peek into a queue, seeing the expected value
-    q = helper_queue_enqueue_lots()
-    actualBool, actualStr = q.peek()
-    expectedBool = True
-    assert actualBool == expectedBool
-    expected = 'pao de queijo'
-    assert expected == actualStr
+def test_queue_remove_last_then_enqueue(queue):
+    assert queue.remove("chocolate chips")
+    queue.enqueue("figs")
+    assert queue.to_str().split(",")[-2:] == ["strawberries", "figs"]
 
 
-def test_queue_peek_empty():
-    # peek into a queue, seeing the expected value
-    q = Queue()
-    actualBool, actualStr = q.peek()
-    expectedBool = False
-    assert actualBool == expectedBool
-    expected = ''
-    assert expected == actualStr
+def test_queue_peek(queue):
+    assert queue.peek() == "pao de queijo"
 
 
-def test_queue_dequeue_untilempty():
-    # empty a queue after multiple dequeues
-    q = helper_queue_enqueue_lots()
-    arr = q.toStr().split(',')
-    for x in arr:
-        q.dequeue(x)
-    assert q.count() == 0
+def test_queue_empty_raises():
+    with pytest.raises(IndexError):
+        Queue().peek()
+    with pytest.raises(IndexError):
+        Queue().dequeue()
+
+
+def test_queue_dequeue_until_empty_then_reuse(queue):
+    while queue:
+        queue.dequeue()
+    assert queue.count() == 0
+    queue.enqueue("again")
+    assert queue.peek() == "again"
+    assert list(queue) == ["again"]

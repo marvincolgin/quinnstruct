@@ -1,142 +1,161 @@
-import os, sys, inspect
-from .stack import Stack  # noqa 402
-from typing import List, Any, Optional  # noqa 402
-from collections import deque  # noqa 402
+"""A directed, weighted graph."""
+
+from __future__ import annotations
+
+from collections import deque
+from collections.abc import Callable, Iterator
+from typing import Any, Generic, TypeVar
+
+T = TypeVar("T")
+
+#: Called with each :class:`Vertex` in visiting order.
+Visit = Callable[["Vertex[Any]"], object]
 
 
-class Vertex:
-    def __init__(self, value: Any):
+class Vertex(Generic[T]):
+    """A node in a :class:`Graph`. ``neighbors`` holds its outgoing edges."""
+
+    __slots__ = ("neighbors", "value")
+
+    def __init__(self, value: T) -> None:
         self.value = value
-        self.neighbors: List[Edge] = []  # noqa 701
-        self.visited = False
+        self.neighbors: list[Edge[T]] = []
 
-    def __str__(self):
-        return("value:", ''.join(self.value))
+    def __repr__(self) -> str:
+        return f"Vertex({self.value!r})"
+
+    def __str__(self) -> str:
+        return str(self.value)
 
 
-class Edge:
-    def __init__(self, vertex: Vertex, weight=0):
+class Edge(Generic[T]):
+    """An edge to ``vertex`` with a ``weight``."""
+
+    __slots__ = ("vertex", "weight")
+
+    def __init__(self, vertex: Vertex[T], weight: float = 0) -> None:
         self.vertex = vertex
         self.weight = weight
 
+    def __repr__(self) -> str:
+        return f"Edge({self.vertex!r}, weight={self.weight!r})"
 
-class Graph:
 
-    # internal data-struct for storing vertexes as list
-    _vertexes: List[Vertex]
+class Graph(Generic[T]):
+    """A directed graph. For an undirected edge, add it both ways.
 
-    def __init__(self):
-        self._vertexes = []
+    Traversals return the vertices in the order they were visited, visit
+    each reachable vertex exactly once, and are safe on graphs with cycles.
+    """
+
+    def __init__(self) -> None:
+        self._vertexes: list[Vertex[T]] = []
+        self._members: set[int] = set()
 
     def __len__(self) -> int:
-        # Returns the total number of nodes in the graph
-        # Structure and Testing
         return len(self._vertexes)
 
-    def add_vertex(self, value) -> Vertex:
-        # Adds a new node to the graph
-        vert = Vertex(value)
-        self._vertexes.append(vert)
-        return vert
+    def __iter__(self) -> Iterator[Vertex[T]]:
+        return iter(self._vertexes)
 
-    def add_edge(self, vert1: Vertex, vert2: Vertex, weight=0.0):
-        # Adds a new edge between two nodes in the graph
-        # Both nodes should already be in the Graph
-        if vert1 in self._vertexes and vert2 in self._vertexes:
-            vert1.neighbors.append(Edge(vert2, weight))
+    def __contains__(self, vertex: object) -> bool:
+        return id(vertex) in self._members
 
-    def get_neighbors(self, vertex: Vertex) -> List[Edge]:
-        # return a list of Edge classes which connet to neighbors
-        return vertex.neighbors
+    def __repr__(self) -> str:
+        return f"Graph({[v.value for v in self._vertexes]!r})"
 
-    def get_vertexes(self) -> Optional[List[Vertex]]:
-        # Returns all of the nodes in the graph as a collection
-        return self._vertexes or None
+    def _require(self, vertex: Any) -> None:
+        if not isinstance(vertex, Vertex):
+            raise TypeError(f"expected a Vertex, got {type(vertex).__name__}")
+        if vertex not in self:
+            raise ValueError(f"{vertex!r} is not in this graph")
 
-    def breadth_first(self, root, action_func):
-        # traverse through the graph, breadth-first order
-        # @TODO: Since we are using a set() for to_reset(), we could
-        # get rid of the .visited flag
+    def add_vertex(self, value: T) -> Vertex[T]:
+        """Add a vertex holding ``value`` and return it."""
+        vertex = Vertex(value)
+        self._vertexes.append(vertex)
+        self._members.add(id(vertex))
+        return vertex
 
-        # init python queue class
-        q = deque()
+    def add_edge(self, start: Vertex[T], end: Vertex[T], weight: float = 0) -> Edge[T]:
+        """Add an edge from ``start`` to ``end``; both must be in this graph."""
+        self._require(start)
+        self._require(end)
+        edge = Edge(end, weight)
+        start.neighbors.append(edge)
+        return edge
 
-        # push initial object into queue
-        q.appendleft(root)
+    def get_neighbors(self, vertex: Vertex[T]) -> list[Edge[T]]:
+        """Return the edges leaving ``vertex``."""
+        self._require(vertex)
+        return list(vertex.neighbors)
 
-        # Init our reset list
-        to_reset = set()
+    def get_vertexes(self) -> list[Vertex[T]]:
+        """Return every vertex, in the order added. Empty for an empty graph."""
+        return list(self._vertexes)
 
-        # While there are items in Que
-        while q:
-
-            # Get the current, mark as visited and add to reset
-            current = q.pop()
-            current.visited = True
-            to_reset.add(current)
-
-            # Call our Action function with the "Edge", which will have weight
-            action_func(current)
-
-            # Iterate through all the edge-connections to neighbors
-            for edge in current.neighbors:
-                if not edge.vertex.visited:
-                    q.appendleft(edge.vertex)
-
-        # reset visited flag for all vertexes visisted
-        for vertex in to_reset:
-            vertex.visited = False
-
-    def depth_first_recursive(self, root: Vertex, action_func: Any) -> None:
-        # traverse through the graph, depth-first order
-
-        # Validate Input
-        if not root or not isinstance(root, Vertex):
-            raise EValueError("@param root must be a valid Vertex object")
-
-        # Init internal data-struct
-        visited = set()
-
-        # Worker func for recursion
-        def _visit(vertex):
-            nonlocal visited, action_func
-
-            # Check if we've seen this before
-            if vertex in visited:
-                return
-
-            # Perform Action
-            action_func(vertex.value)
-
-            # Loop through connections
+    def breadth_first(self, root: Vertex[T], action_func: Visit | None = None) -> list[Vertex[T]]:
+        """Visit vertices level by level from ``root``."""
+        self._require(root)
+        order: list[Vertex[T]] = []
+        seen = {id(root)}
+        pending = deque([root])
+        while pending:
+            vertex = pending.popleft()
+            order.append(vertex)
+            if action_func is not None:
+                action_func(vertex)
             for edge in vertex.neighbors:
-                _visit(edge.vertex)
+                if id(edge.vertex) not in seen:
+                    seen.add(id(edge.vertex))
+                    pending.append(edge.vertex)
+        return order
 
-        # Prime Recursion
-        _visit(root)
+    def depth_first(self, root: Vertex[T], action_func: Visit | None = None) -> list[Vertex[T]]:
+        """Visit vertices depth-first from ``root``, with an explicit stack.
 
-    def depth_first(self, root: Vertex, action_func: Any) -> None:
-        # traverse through the graph, depth-first order
-
-        # Validate Input
-        if not root or not isinstance(root, Vertex):
-            raise EValueError("@param root must be a valid Vertex object")
-
-        # Init internal data-structs
-        visited = set()
-        # stack = Stack() @TODO: !!!Bug in my stack and last element of type string!!!  # noqa 501
-        stack = deque()
-
-        # set initial vertex
-        stack.append(root)
-
-        # Stack will contain a lsit
+        Gives the same order as :meth:`depth_first_recursive`, without the
+        recursion limit.
+        """
+        self._require(root)
+        order: list[Vertex[T]] = []
+        seen: set[int] = set()
+        stack = [root]
         while stack:
             vertex = stack.pop()
+            if id(vertex) in seen:
+                continue
+            seen.add(id(vertex))
+            order.append(vertex)
+            if action_func is not None:
+                action_func(vertex)
+            # Push in reverse so the first neighbor is visited first.
+            stack.extend(
+                edge.vertex for edge in reversed(vertex.neighbors) if id(edge.vertex) not in seen
+            )
+        return order
 
-            visited.add(vertex)
-            action_func(vertex.value)
+    def depth_first_recursive(
+        self, root: Vertex[T], action_func: Visit | None = None
+    ) -> list[Vertex[T]]:
+        """Visit vertices depth-first from ``root``, recursively.
 
+        Deep graphs can hit Python's recursion limit; prefer
+        :meth:`depth_first` for those.
+        """
+        self._require(root)
+        order: list[Vertex[T]] = []
+        seen: set[int] = set()
+
+        def visit(vertex: Vertex[T]) -> None:
+            if id(vertex) in seen:
+                return
+            seen.add(id(vertex))
+            order.append(vertex)
+            if action_func is not None:
+                action_func(vertex)
             for edge in vertex.neighbors:
-                if edge.vertex not in visited:
-                    stack.append(edge.vertex)
+                visit(edge.vertex)
+
+        visit(root)
+        return order

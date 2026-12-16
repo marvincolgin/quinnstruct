@@ -1,139 +1,142 @@
-import sys
-from .linklist import LinkList  # noqa E402
-import json  # noqa E402
+"""A hash table that resolves collisions with linked lists."""
+
+from __future__ import annotations
+
+from collections.abc import Hashable, Iterator
+from dataclasses import dataclass
+from typing import Any, Generic, TypeVar
+
+from ._compat import NotFoundError, warn_deprecated
+from .linklist import LinkList
+
+V = TypeVar("V")
 
 
-class HashTable():
-    # Big O time == O(1)
-    # :: worst case is O(n), if small hash array or terrible collisions
+@dataclass
+class _Entry(Generic[V]):
+    name: Hashable
+    value: V
 
-    # storage for HashTable
-    _data = []
 
-    def __init__(self, hashtableSize=1024):
-        # create with hashTableSize
-        self._data = [None] * hashtableSize
+def _same_name(entry: _Entry[Any], target: Any) -> bool:
+    return bool(entry.name == target)
 
-    def _makePayload(self, name, value) -> dict:
-        # return dict of name/value pair
-        return({'name': name, 'value': value})
 
-    def _makeHash(self, name) -> int:
-        # create a hash based on the name to be added to hashtable
-        # this is a silly hash, as it's just for experiment and
-        # gives us the ability to easily create collisions. Live
-        # code should use something more sophisticated
+class HashTable(Generic[V]):
+    """A fixed-size hash table; each bucket is a :class:`LinkList`.
 
-        char_sum = sum([ord(char) for char in name])
+    Average O(1) for ``add``, ``get`` and ``delete``; O(n) when many keys
+    land in one bucket. The string hash is deliberately simple (the sum of
+    the character codes), so collisions are easy to make and study: "spam"
+    and "maps" share a bucket.
+    """
 
-        # prime numbers "make it better" (tm)
-        prime_number = 599
+    def __init__(self, size: int = 1024) -> None:
+        if size < 1:
+            raise ValueError(f"size must be at least 1, got {size}")
+        self._buckets: list[LinkList[_Entry[V]] | None] = [None] * size
+        self._count = 0
 
-        hash = char_sum * prime_number
+    # -- hashing ----------------------------------------------------------
 
-        return hash
+    @staticmethod
+    def _make_hash(name: Hashable) -> int:
+        if isinstance(name, str):
+            return sum(ord(char) for char in name) * 599
+        return hash(name)
 
-    def _getHashIndex(self, hash: int) -> int:
-        # get the index into the hash-table for a given hash value
+    def _bucket_index(self, name: Hashable) -> int:
+        return self._make_hash(name) % len(self._buckets)
 
-        return hash % len(self._data)
+    def _bucket(self, name: Hashable) -> LinkList[_Entry[V]] | None:
+        return self._buckets[self._bucket_index(name)]
 
-    def _hashtable_compare_func(self, payload1, payload2) -> bool:
-        # func passed to LinkList compare
+    # -- Python protocols -------------------------------------------------
 
-        # sometimes we will compare our own payload
-        # other times, it's just the varname coming in as payload2
-        if isinstance(payload2, dict):
-            retVal = payload1.get('name') == payload2.get('name')
+    def __len__(self) -> int:
+        return self._count
+
+    def __contains__(self, name: object) -> bool:
+        return isinstance(name, Hashable) and self.contains(name)
+
+    def __getitem__(self, name: Hashable) -> V:
+        return self.get(name)
+
+    def __setitem__(self, name: Hashable, value: V) -> None:
+        if self.contains(name):
+            self.update(name, value)
         else:
-            retVal = payload1.get('name') == payload2
+            self.add(name, value)
 
-        return retVal
-
-    def add(self, name, value):
-        # accepts name/value pair and adds them to the hashtable
-        # if there are collisions, then they will be handled
-        # by using a linked-list
-
-        hash = self._makeHash(name)
-        hashIdx = self._getHashIndex(hash)
-
-        elem = self._data[hashIdx]
-        payload = self._makePayload(name, value)
-
-        if elem is None:
-            elem = LinkList(self._hashtable_compare_func)
-            elem.insert(payload)
-            self._data[hashIdx] = elem
-        else:
-            if not elem.includes(payload):
-                elem.insert(payload)
-            else:
-                raise ValueError('Already added to hashtable')
-
-    def get(self, name):
-        # returns value in hashtable for a given name
-        # if the value is not found, and exception will be raised
-
-        hash = self._makeHash(name)
-        hashIdx = self._getHashIndex(hash)
-
-        elem = self._data[hashIdx]
-        if elem is None:
-            raise ValueError('Not found')
-
-        try:
-            payload_dict = elem.get(name)
-            return payload_dict.get('value')
-        except Exception:
-            raise ValueError('Not found')
-
-    def delete(self, name):
-        # remove an entry in the hashtable
-
-        found = False
-        try:
-            found = self.contains(name)
-        except ValueError:
-            raise ValueError(f'Name:[{name}] does not exist.')
-
-        if found:
-            hash = self._makeHash(name)
-            hashIdx = self._getHashIndex(hash)
-
-            elem = self._data[hashIdx]
-            if elem is None:
-                raise ValueError(f'Name:[{name}] entry into HashTable is None.')
-
-            b = elem.remove(name)
-
-    def update(self, name, value):
-        # updates an entry in the hashtable with a new value
-
-        if not self.contains(name):
-            raise ValueError(f'Name:[{name}] does not exist.')
-
+    def __delitem__(self, name: Hashable) -> None:
         self.delete(name)
-        self.add(name, value)
 
-    def contains(self, name) -> bool:
-        # returns true|false if the name is in the hashtable
+    def __iter__(self) -> Iterator[Hashable]:
+        return iter(self.keys())
 
-        try:
-            _ = self.get(name)
-            return True
-        except ValueError:
-            return False
+    def __repr__(self) -> str:
+        return f"HashTable({dict(self.items())!r})"
 
-    def export_keys(self) -> list:
-        # exports a list of all the keys in hashtable
+    # -- operations -------------------------------------------------------
 
-        retArr = []
-        def touch_node(value):
-            retArr.append(value)
+    def add(self, name: Hashable, value: V) -> None:
+        """Add a new key; ValueError if it is already there."""
+        index = self._bucket_index(name)
+        bucket = self._buckets[index]
+        if bucket is None:
+            bucket = self._buckets[index] = LinkList(comparison_func=_same_name)
+        elif bucket.includes(name):
+            raise ValueError(f"{name!r} is already in the table")
+        bucket.insert(_Entry(name, value))
+        self._count += 1
 
-        for linklist in self._data:
-            if linklist:
-                linklist.traverse(touch_node)
+    def get(self, name: Hashable) -> V:
+        """Return the value for ``name``; NotFoundError if it is missing."""
+        bucket = self._bucket(name)
+        if bucket is None:
+            raise NotFoundError(f"{name!r} not found")
+        return bucket.get(name).value
 
-        return retArr
+    def contains(self, name: Hashable) -> bool:
+        """Return True if ``name`` is a key."""
+        bucket = self._bucket(name)
+        return bucket is not None and bucket.includes(name)
+
+    def update(self, name: Hashable, value: V) -> None:
+        """Replace the value for an existing key; NotFoundError if missing."""
+        bucket = self._bucket(name)
+        if bucket is None:
+            raise NotFoundError(f"{name!r} not found")
+        bucket.get(name).value = value
+
+    def delete(self, name: Hashable) -> None:
+        """Remove ``name``; NotFoundError if it is missing."""
+        bucket = self._bucket(name)
+        if bucket is None or not bucket.remove(name):
+            raise NotFoundError(f"{name!r} not found")
+        self._count -= 1
+
+    def items(self) -> list[tuple[Hashable, V]]:
+        """Return every ``(key, value)`` pair, in bucket order."""
+        return [
+            (entry.name, entry.value)
+            for bucket in self._buckets
+            if bucket is not None
+            for entry in bucket
+        ]
+
+    def keys(self) -> list[Hashable]:
+        """Return every key, in bucket order."""
+        return [name for name, _ in self.items()]
+
+    def values(self) -> list[V]:
+        """Return every value, in bucket order."""
+        return [value for _, value in self.items()]
+
+    def export_keys(self) -> list[dict[str, Any]]:
+        """Deprecated since 1.0: use :meth:`items`.
+
+        Keeps the 0.x return value, a list of ``{'name': ..., 'value': ...}``.
+        """
+        warn_deprecated("HashTable.export_keys()", "items()")
+        return [{"name": name, "value": value} for name, value in self.items()]
